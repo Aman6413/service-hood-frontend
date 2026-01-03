@@ -1,5 +1,7 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:service_hood_frontend/utils/api_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
@@ -18,27 +20,32 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen> {
   List<dynamic> myServices = [];
   bool isLoading = true;
   bool isProvider = false;
-
-  final String baseUrl = "http://192.168.1.130:5000/api";
+  late String baseUrl = "";
 
   final TextEditingController titleController = TextEditingController();
   final TextEditingController descController = TextEditingController();
   final TextEditingController priceController = TextEditingController();
 
   String selectedCategory = "Home Repair";
+
   final List<String> categories = [
     "Home Repair",
     "Electrical",
     "Plumbing",
     "Salon",
     "Cleaning",
-    "Other"
+    "Other",
   ];
 
   @override
   void initState() {
     super.initState();
-    checkUserRole();
+    initialize();
+  }
+
+  Future<void> initialize() async {
+    baseUrl = await ApiConfig.getBaseUrl();
+    await checkUserRole();
   }
 
   Future<void> checkUserRole() async {
@@ -46,13 +53,11 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen> {
     final token = prefs.getString('token');
     final role = prefs.getString('role');
 
-    print("🔹 Token found: $token");
-    print("🔹 Role found: $role");
-
     if (token == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text("Please login again.")));
-      Navigator.pushReplacementNamed(context, '/login');
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
       return;
     }
 
@@ -65,12 +70,13 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen> {
   }
 
   Future<void> fetchMyServices() async {
+    if (baseUrl.isEmpty) return;
+
     setState(() => isLoading = true);
 
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('token');
-      if (token == null) return;
 
       final response = await http.get(
         Uri.parse("$baseUrl/services/my-services"),
@@ -85,287 +91,347 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen> {
         });
       } else {
         setState(() => isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Failed to fetch your services")),
-        );
       }
     } catch (e) {
       setState(() => isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Error fetching services: $e")),
-      );
     }
-  }
-
-  Future<void> addOrEditService({String? serviceId}) async {
-    titleController.clear();
-    descController.clear();
-    priceController.clear();
-    selectedCategory = "Home Repair";
-
-    if (serviceId != null) {
-      final service = myServices.firstWhere((s) => s["_id"] == serviceId);
-      titleController.text = service["title"] ?? "";
-      descController.text = service["description"] ?? "";
-      priceController.text = service["price"].toString();
-      selectedCategory = service["category"] ?? "Other";
-    }
-
-    await showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(serviceId == null ? "Add Service" : "Edit Service"),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: titleController,
-                decoration: const InputDecoration(labelText: "Title"),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: descController,
-                decoration: const InputDecoration(labelText: "Description"),
-                maxLines: 3,
-              ),
-              const SizedBox(height: 8),
-
-              DropdownButtonFormField<String>(
-                value: selectedCategory,
-                items: categories
-                    .map((cat) =>
-                        DropdownMenuItem(value: cat, child: Text(cat)))
-                    .toList(),
-                onChanged: (value) =>
-                    setState(() => selectedCategory = value ?? "Other"),
-                decoration: const InputDecoration(
-                  labelText: "Select Category",
-                ),
-              ),
-              const SizedBox(height: 8),
-
-              TextField(
-                controller: priceController,
-                decoration: const InputDecoration(labelText: "Price (₹)"),
-                keyboardType: TextInputType.number,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel"),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final prefs = await SharedPreferences.getInstance();
-              final token = prefs.getString('token');
-
-              final body = jsonEncode({
-                "title": titleController.text.trim(),
-                "description": descController.text.trim(),
-                "price": double.tryParse(priceController.text.trim()) ?? 0,
-                "category": selectedCategory,
-              });
-
-              final url = serviceId == null
-                  ? "$baseUrl/services"
-                  : "$baseUrl/services/$serviceId";
-
-              final response = await (serviceId == null
-                  ? http.post(
-                      Uri.parse(url),
-                      headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer $token",
-                      },
-                      body: body,
-                    )
-                  : http.put(
-                      Uri.parse(url),
-                      headers: {
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer $token",
-                      },
-                      body: body,
-                    ));
-
-              if (response.statusCode == 200 || response.statusCode == 201) {
-                Navigator.pop(context);
-                fetchMyServices();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      serviceId == null
-                          ? "Service added successfully!"
-                          : "Service updated successfully!",
-                    ),
-                  ),
-                );
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Operation failed")),
-                );
-              }
-            },
-            child: const Text("Save"),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> deleteService(String id) async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('token');
-    final response = await http.delete(
+
+    await http.delete(
       Uri.parse("$baseUrl/services/$id"),
       headers: {"Authorization": "Bearer $token"},
     );
 
-    if (response.statusCode == 200) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Service deleted successfully")),
-      );
-      fetchMyServices();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Failed to delete service")),
-      );
-    }
+    fetchMyServices();
   }
 
-  Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
+  Future<void> openServiceDialog({String? serviceId}) async {
+    if (serviceId != null) {
+      final service = myServices.firstWhere((s) => s["_id"] == serviceId);
+      titleController.text = service["title"];
+      descController.text = service["description"];
+      priceController.text = service["price"].toString();
+      selectedCategory = service["category"];
+    } else {
+      titleController.clear();
+      descController.clear();
+      priceController.clear();
+      selectedCategory = "Home Repair";
+    }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Logged out successfully")),
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 40,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.white30),
+                ),
+
+                // ⭐ FIX: Wrap inside Material → removes error
+                child: Material(
+                  color: Colors.transparent,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          serviceId == null ? "Add Service" : "Edit Service",
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        _glassField(titleController, "Title"),
+                        const SizedBox(height: 12),
+
+                        _glassField(descController, "Description", maxLines: 3),
+                        const SizedBox(height: 12),
+
+                        Container(
+                          decoration: _glassDropdownBox(),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton(
+                              dropdownColor: Colors.black87,
+                              value: selectedCategory,
+                              iconEnabledColor: Colors.white,
+                              items: categories
+                                  .map(
+                                    (c) => DropdownMenuItem(
+                                      value: c,
+                                      child: Text(
+                                        c,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) =>
+                                  setState(() => selectedCategory = v!),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        _glassField(
+                          priceController,
+                          "Price (₹)",
+                          keyboardType: TextInputType.number,
+                        ),
+
+                        const SizedBox(height: 25),
+
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text(
+                                "Cancel",
+                                style: TextStyle(color: Colors.white70),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            ElevatedButton(
+                              onPressed: () async {
+                                final prefs =
+                                    await SharedPreferences.getInstance();
+                                final token = prefs.getString('token');
+
+                                final body = jsonEncode({
+                                  "title": titleController.text.trim(),
+                                  "description": descController.text.trim(),
+                                  "price":
+                                      double.tryParse(
+                                        priceController.text.trim(),
+                                      ) ??
+                                      0,
+                                  "category": selectedCategory,
+                                });
+
+                                final url = serviceId == null
+                                    ? "$baseUrl/services"
+                                    : "$baseUrl/services/$serviceId";
+
+                                await (serviceId == null
+                                    ? http.post(
+                                        Uri.parse(url),
+                                        headers: {
+                                          "Authorization": "Bearer $token",
+                                          "Content-Type": "application/json",
+                                        },
+                                        body: body,
+                                      )
+                                    : http.put(
+                                        Uri.parse(url),
+                                        headers: {
+                                          "Authorization": "Bearer $token",
+                                          "Content-Type": "application/json",
+                                        },
+                                        body: body,
+                                      ));
+
+                                Navigator.pop(context);
+                                fetchMyServices();
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.blueAccent,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: const Text(
+                                "Save",
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
+  }
 
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (context) => const LoginScreen()),
-      (route) => false,
+  InputDecoration _glassInputDecoration(String label) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: Colors.white70),
+      filled: true,
+      fillColor: Colors.white.withOpacity(0.10),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+    );
+  }
+
+  Widget _glassField(
+    TextEditingController controller,
+    String label, {
+    int maxLines = 1,
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    return TextField(
+      controller: controller,
+      maxLines: maxLines,
+      keyboardType: keyboardType,
+      style: const TextStyle(color: Colors.white),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: Colors.white70),
+        filled: true,
+        fillColor: Colors.white.withOpacity(0.10),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    );
+  }
+
+  BoxDecoration _glassDropdownBox() {
+    return BoxDecoration(
+      color: Colors.white.withOpacity(0.12),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: Colors.white30),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!isProvider) {
-      return const Scaffold(
-        body: Center(
-          child: Text(
-            "Access Denied — Providers Only",
-            style: TextStyle(fontSize: 18, color: Colors.red),
-          ),
-        ),
-      );
-    }
-
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: const Text("My Services"),
-        backgroundColor: Colors.blueAccent,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         foregroundColor: Colors.white,
         actions: [
           IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: "Logout",
-            onPressed: logout,
+            icon: const Icon(Icons.add),
+            onPressed: () => openServiceDialog(),
           ),
           IconButton(
-            icon: const Icon(Icons.add),
-            tooltip: "Add Service",
-            onPressed: () => addOrEditService(),
+            icon: const Icon(Icons.logout),
+            onPressed: () async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.clear();
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+              );
+            },
           ),
         ],
       ),
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : myServices.isEmpty
-              ? const Center(
-                  child: Text(
-                    "You haven’t created any services yet.",
-                    style: TextStyle(fontSize: 16, color: Colors.grey),
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: fetchMyServices,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: myServices.length,
-                    itemBuilder: (context, index) {
-                      final service = myServices[index];
-                      return Card(
-                        elevation: 3,
-                        margin: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: ListTile(
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => ServiceBookingsScreen(
-                                  serviceId: service["_id"],
-                                  serviceTitle: service["title"],
-                                ),
-                              ),
-                            );
-                          },
-                          leading: const Icon(
-                            Icons.miscellaneous_services,
-                            color: Colors.blueAccent,
-                          ),
-                          title: Text(
-                            service["title"] ?? "Untitled Service",
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                  "Category: ${service["category"] ?? "N/A"}"),
-                              Text("Price: ₹${service["price"] ?? "N/A"}"),
-                              const SizedBox(height: 4),
-                              const Text(
-                                "Tap to view bookings →",
-                                style:
-                                    TextStyle(fontSize: 12, color: Colors.grey),
-                              ),
-                            ],
-                          ),
-                          trailing: PopupMenuButton<String>(
-                            onSelected: (value) {
-                              if (value == 'edit') {
-                                addOrEditService(serviceId: service["_id"]);
-                              } else if (value == 'delete') {
-                                deleteService(service["_id"]);
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              const PopupMenuItem(
-                                value: 'edit',
-                                child: Text('Edit'),
-                              ),
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset("assets/bg_login.jpg", fit: BoxFit.cover),
+          ),
+
+          Positioned.fill(
+            child: Container(color: Colors.black.withOpacity(0.45)),
+          ),
+
+          isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : ListView.builder(
+                  padding: const EdgeInsets.only(top: 120, bottom: 30),
+                  itemCount: myServices.length,
+                  itemBuilder: (context, i) {
+                    final service = myServices[i];
+
+                    return GestureDetector(
+  onTap: () {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ServiceBookingsScreen(
+          serviceId: service["_id"],
+          serviceTitle: service["title"],
+        ),
+      ),
+    );
+  },
+
+  child: Container(
+    margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: Colors.white.withOpacity(0.15),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: Colors.white24),
+    ),
+    child: ListTile(
+      title: Text(
+        service["title"],
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.bold,
+          fontSize: 18,
+        ),
+      ),
+      subtitle: Text(
+        "₹${service["price"]}",
+        style: const TextStyle(color: Colors.white70, fontSize: 14),
+      ),
+
+      trailing: PopupMenuButton(
+        color: Colors.white,
+        onSelected: (v) {
+          if (v == "edit") {
+            openServiceDialog(serviceId: service["_id"]);
+          } else {
+            deleteService(service["_id"]);
+          }
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: "edit", child: Text("Edit")),
+          PopupMenuItem(value: "delete", child: Text("Delete")),
+        ],
+      ),
+    ),
+  ),
+);
+
+                  },
                 ),
+        ],
+      ),
     );
   }
 }

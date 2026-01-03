@@ -1,5 +1,7 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:service_hood_frontend/utils/api_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
@@ -14,26 +16,31 @@ class BookingDetailScreen extends StatefulWidget {
 
 class _BookingDetailScreenState extends State<BookingDetailScreen> {
   bool isUpdating = false;
-  final String baseUrl = "http://192.168.1.130:5000/api";
+  late String baseUrl = "";
+
+  @override
+  void initState() {
+    super.initState();
+    loadBaseUrl();
+  }
+
+  Future<void> loadBaseUrl() async {
+    baseUrl = await ApiConfig.getBaseUrl();
+    setState(() {});
+  }
 
   Future<void> updateStatus(String newStatus) async {
+    if (baseUrl.isEmpty) return;
+
     setState(() => isUpdating = true);
 
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString("token");
-
-      if (token == null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text("Please login again")));
-        return;
-      }
-
-      final bookingId = widget.booking["_id"];
+      final id = widget.booking["_id"];
 
       final response = await http.put(
-        Uri.parse("$baseUrl/bookings/$bookingId/status"),
+        Uri.parse("$baseUrl/bookings/$id/status"),
         headers: {
           "Authorization": "Bearer $token",
           "Content-Type": "application/json",
@@ -43,147 +50,145 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
 
       if (response.statusCode == 200) {
         Navigator.pop(context, true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Booking $newStatus successfully")),
-        );
-      } else {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text("Failed: ${response.body}")));
       }
-    } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text("Error: $e")));
-    }
+    } catch (e) {}
 
     setState(() => isUpdating = false);
   }
 
+  Color statusColor(String s) {
+    if (s == "accepted") return Colors.greenAccent.withOpacity(0.9);
+    if (s == "rejected") return Colors.redAccent.withOpacity(0.9);
+    return Colors.orangeAccent.withOpacity(0.9);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final booking = widget.booking;
-
-    // Fix: Customer mapping always safe
-    final customer = (booking["customer"] is Map) ? booking["customer"] : {};
-
-    // Fix: Service may come as STRING, not object → avoid crash
-    final service = (booking["service"] is Map) ? booking["service"] : {};
+    final b = widget.booking;
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
+
       appBar: AppBar(
         title: const Text("Booking Details"),
-        backgroundColor: Colors.blueAccent,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         foregroundColor: Colors.white,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              "Customer Name: ${booking["customerName"] ?? "N/A"}",
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
 
-            const SizedBox(height: 8),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset("assets/bg_login.jpg", fit: BoxFit.cover),
+          ),
 
-            Text(
-              "Phone: ${booking["phone"] ?? "N/A"}",
-              style: const TextStyle(fontSize: 16),
-            ),
-            Text(
-              "Address: ${booking["address"] ?? "N/A"}",
-              style: const TextStyle(fontSize: 16),
-            ),
+          Positioned.fill(
+            child: Container(color: Colors.black.withOpacity(0.45)),
+          ),
 
-            if ((booking["note"] ?? '').toString().isNotEmpty)
-              Text(
-                "Note: ${booking["note"]}",
-                style: const TextStyle(fontSize: 16),
+          SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 120, bottom: 40),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 18),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white24),
               ),
 
-            const SizedBox(height: 8),
-
-            Text(
-              "Service: ${service["title"] ?? "N/A"}",
-              style: const TextStyle(fontSize: 16),
-            ),
-            Text(
-              "Date: ${booking["date"]?.toString().split('T')[0] ?? "N/A"}",
-              style: const TextStyle(fontSize: 16),
-            ),
-            Text(
-              "Status: ${booking["status"] ?? "pending"}",
-              style: const TextStyle(fontSize: 18, color: Colors.orange),
-            ),
-
-            const SizedBox(height: 30),
-
-            if (booking["status"] == "pending")
-              Column(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: isUpdating
-                          ? null
-                          : () => updateStatus("accepted"),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green,
-                        padding: const EdgeInsets.all(14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      child: isUpdating
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text(
-                              "Accept Booking",
-                              style: TextStyle(
-                                fontSize: 18,
-                                color: Colors.white,
-                              ),
-                            ),
+                  Text(
+                    b["customerName"],
+                    style: const TextStyle(
+                      fontSize: 26,
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
+
+                  const SizedBox(height: 8),
+
+                  _info("Phone", b["phone"]),
+                  _info("Address", b["address"]),
+
+                  if ((b["note"] ?? "").toString().isNotEmpty)
+                    _info("Note", b["note"]),
+
+                  _info("Date", b["date"]?.toString().split('T')[0]),
+
                   const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: isUpdating
-                          ? null
-                          : () => updateStatus("rejected"),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red,
-                        padding: const EdgeInsets.all(14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: statusColor(b["status"]),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      b["status"].toUpperCase(),
+                      style: const TextStyle(
+                        color: Colors.black,
+                        fontWeight: FontWeight.bold,
                       ),
-                      child: isUpdating
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text(
-                              "Reject Booking",
-                              style: TextStyle(
-                                fontSize: 18,
-                                color: Colors.white,
-                              ),
-                            ),
                     ),
                   ),
+
+                  const SizedBox(height: 30),
+
+                  if (b["status"] == "pending")
+                    Column(
+                      children: [
+                        _button("Accept", Colors.greenAccent, () {
+                          updateStatus("accepted");
+                        }),
+                        const SizedBox(height: 10),
+                        _button("Reject", Colors.redAccent, () {
+                          updateStatus("rejected");
+                        }),
+                      ],
+                    )
                 ],
               ),
+            ),
+          )
+        ],
+      ),
+    );
+  }
 
-            if (booking["status"] != "pending")
-              Center(
-                child: Text(
-                  "This booking is already ${booking["status"]}",
-                  style: const TextStyle(fontSize: 18, color: Colors.grey),
-                ),
-              ),
-          ],
+  Widget _info(String title, String? value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        "$title: $value",
+        style: const TextStyle(color: Colors.white70, fontSize: 16),
+      ),
+    );
+  }
+
+  Widget _button(String text, Color color, VoidCallback onPressed) {
+    return SizedBox(
+      width: double.infinity,
+      height: 50,
+      child: ElevatedButton(
+        onPressed: isUpdating ? null : onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
+        child: isUpdating
+            ? const CircularProgressIndicator(color: Colors.black)
+            : Text(
+                text,
+                style: const TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+              ),
       ),
     );
   }

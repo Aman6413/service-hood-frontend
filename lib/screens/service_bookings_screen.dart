@@ -1,5 +1,7 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:service_hood_frontend/utils/api_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'booking_detail_screen.dart';
@@ -22,19 +24,26 @@ class _ServiceBookingsScreenState extends State<ServiceBookingsScreen> {
   List<dynamic> bookings = [];
   bool isLoading = true;
 
-  final String baseUrl = "http://192.168.1.130:5000/api";
+  late String baseUrl = "";
+
+  @override
+  void initState() {
+    super.initState();
+    loadBaseUrl();
+  }
+
+  Future<void> loadBaseUrl() async {
+    baseUrl = await ApiConfig.getBaseUrl();
+    fetchBookings();
+    setState(() {});
+  }
 
   Future<void> fetchBookings() async {
+    if (baseUrl.isEmpty) return;
+
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('token');
-
-      if (token == null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text("Please login again")));
-        return;
-      }
 
       final response = await http.get(
         Uri.parse("$baseUrl/services/${widget.serviceId}/bookings"),
@@ -42,107 +51,148 @@ class _ServiceBookingsScreenState extends State<ServiceBookingsScreen> {
       );
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
         setState(() {
-          bookings = data;
+          bookings = jsonDecode(response.body);
           isLoading = false;
         });
       } else {
         setState(() => isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Failed to fetch bookings (${response.statusCode})"),
-          ),
-        );
       }
     } catch (e) {
-      print("Error fetching bookings: $e");
       setState(() => isLoading = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text("Error: $e")));
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    fetchBookings();
+  Color statusColor(String s) {
+    if (s == "accepted") return Colors.greenAccent.withOpacity(0.9);
+    if (s == "rejected") return Colors.redAccent.withOpacity(0.9);
+    return Colors.orangeAccent.withOpacity(0.9);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBodyBehindAppBar: true,
+
       appBar: AppBar(
         title: Text("Bookings - ${widget.serviceTitle}"),
-        backgroundColor: Colors.blueAccent,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         foregroundColor: Colors.white,
       ),
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : bookings.isEmpty
-          ? const Center(
-              child: Text(
-                "No bookings for this service yet.",
-                style: TextStyle(fontSize: 16, color: Colors.grey),
-              ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: bookings.length,
-              itemBuilder: (context, index) {
-                final booking = bookings[index];
-                final customer = booking["customer"] ?? {};
 
-                return Card(
-                  elevation: 3,
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: ListTile(
-                    onTap: () async {
-                      final refresh = await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              BookingDetailScreen(booking: bookings[index]),
-                        ),
-                      );
+      body: Stack(
+        children: [
+          // Background
+          Positioned.fill(
+            child: Image.asset("assets/bg_login.jpg", fit: BoxFit.cover),
+          ),
 
-                      if (refresh == true) fetchBookings();
-                    },
+          // Overlay
+          Positioned.fill(
+            child: Container(color: Colors.black.withOpacity(0.45)),
+          ),
 
-                    leading: const Icon(Icons.person, color: Colors.blueAccent),
-                    title: Text(
-                      customer["name"] ?? "Unknown Customer",
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 18,
+          isLoading
+              ? const Center(child: CircularProgressIndicator(color: Colors.white))
+              : bookings.isEmpty
+                  ? const Center(
+                      child: Text(
+                        "No bookings found for this service.",
+                        style: TextStyle(color: Colors.white70, fontSize: 18),
                       ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          "Customer Name: ${booking['customerName'] ?? 'N/A'}",
-                        ),
-                        Text("Phone: ${booking['phone'] ?? 'N/A'}"),
-                        Text("Address: ${booking['address'] ?? 'N/A'}"),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.only(top: 120, bottom: 20),
+                      itemCount: bookings.length,
+                      itemBuilder: (context, index) {
+                        final booking = bookings[index];
 
-                        if ((booking['note'] ?? '').toString().isNotEmpty)
-                          Text("Note: ${booking['note']}"),
+                        return GestureDetector(
+                          onTap: () async {
+                            final refresh = await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    BookingDetailScreen(booking: booking),
+                              ),
+                            );
+                            if (refresh == true) fetchBookings();
+                          },
 
-                        Text(
-                          "Date: ${booking["date"]?.toString().split('T')[0] ?? "N/A"}",
-                        ),
-                        Text("Status: ${booking["status"] ?? "pending"}"),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 10),
+                            padding: const EdgeInsets.all(18),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: Colors.white24),
+                            ),
+
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  booking["customerName"] ?? "Unknown",
+                                  style: const TextStyle(
+                                    fontSize: 22,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+
+                                Text(
+                                  "📞 Phone: ${booking['phone']}",
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 14),
+                                ),
+                                Text(
+                                  "📍 Address: ${booking['address']}",
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 14),
+                                ),
+
+                                if ((booking["note"] ?? "").toString().isNotEmpty)
+                                  Text(
+                                    "📝 Note: ${booking["note"]}",
+                                    style: const TextStyle(
+                                        color: Colors.white70, fontSize: 14),
+                                  ),
+
+                                const SizedBox(height: 8),
+                                Text(
+                                  "📅 ${booking["date"]?.toString().split('T')[0]}",
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 14),
+                                ),
+
+                                const SizedBox(height: 10),
+
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: statusColor(booking["status"]),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    booking["status"].toUpperCase(),
+                                    style: const TextStyle(
+                                      color: Colors.black,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                )
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    )
+        ],
+      ),
     );
   }
 }

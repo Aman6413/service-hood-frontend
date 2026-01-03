@@ -3,8 +3,12 @@ import 'screens/login_screen.dart';
 import 'screens/register_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/provider_dashboard_screen.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await dotenv.load(fileName: ".env");
+
   runApp(const ServiceHoodApp());
 }
 
@@ -17,8 +21,14 @@ class ServiceHoodApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'ServiceHood',
       theme: ThemeData(
-        colorSchemeSeed: Colors.blueAccent,
         useMaterial3: true,
+        textTheme: const TextTheme(
+          headlineMedium: TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
       ),
 
       // Start with login screen
